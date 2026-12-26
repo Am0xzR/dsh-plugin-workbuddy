@@ -11,7 +11,9 @@ function configError(input) {
 test('config: resolveConfig fills defaults and freezes arrays', () => {
   const config = resolveConfig({});
   assert.equal(config.providerName, 'workbuddy');
-  assert.equal(config.transport, 'cloud');
+  assert.equal(config.transport, 'local');
+  assert.equal(config.localCommand, '');
+  assert.equal(config.localOutputFormat, 'json');
   assert.equal(config.permission, 'deny');
   assert.equal(config.accessTokenEnv, 'WORKBUDDY_ACCESS_TOKEN');
   assert.equal(config.maxRetries, 3);
@@ -30,12 +32,14 @@ test('config: Schemastery schema fills the same defaults as resolveConfig', () =
 
 test('config: command transport requires command; cloud transport requires an allowed HTTPS API URL', () => {
   assert.throws(() => resolveConfig({ transport: 'command' }), configError());
-  assert.throws(() => resolveConfig({ apiBaseUrl: 'http://www.workbuddy.cn/openapi/v2' }), configError());
-  assert.throws(() => resolveConfig({ apiBaseUrl: 'https://evil.example/openapi/v2' }), configError());
-  assert.throws(() => resolveConfig({ apiBaseUrl: 'https://www.workbuddy.cn/openapi/v2?x=1' }), configError());
+  assert.throws(() => resolveConfig({ transport: 'cloud', apiBaseUrl: 'http://www.workbuddy.cn/openapi/v2' }), configError());
+  assert.throws(() => resolveConfig({ transport: 'cloud', apiBaseUrl: 'https://evil.example/openapi/v2' }), configError());
+  assert.throws(() => resolveConfig({ transport: 'cloud', apiBaseUrl: 'https://www.workbuddy.cn/openapi/v2?x=1' }), configError());
   assert.throws(() => resolveConfig({ allowedApiHosts: ['https://www.workbuddy.cn'] }), configError());
   assert.throws(() => resolveConfig({ allowedAcpHosts: ['*'] }), configError());
   assert.throws(() => resolveConfig({ allowedAcpHosts: ['bad host'] }), configError());
+  assert.equal(resolveConfig({ transport: 'local' }).transport, 'local');
+  assert.throws(() => resolveConfig({ localOutputFormat: 'xml' }), configError());
 });
 
 test('config: validates ranges, enums, env names and refresh pairing', () => {

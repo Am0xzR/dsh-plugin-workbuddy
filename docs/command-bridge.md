@@ -1,10 +1,11 @@
 # Command bridge protocol (`transport: command`)
 
-The command transport lets a local WorkBuddy bridge executable run on the same
-machine as DeepSeek Harness. The plugin owns process lifecycle, isolation and
-framing; the bridge owns how it talks to WorkBuddy or to its CLI. This is the
-adapter to use when the cloud API is not available or when WorkBuddy must run
-locally. The plugin never retries a command run: it is **at-most-once**.
+The command transport lets a custom local WorkBuddy bridge executable run on
+the same machine as DeepSeek Harness. The default transport is `local`, which
+calls the installed WorkBuddy CLI directly; use `command` only when you need a
+custom bridge. The plugin owns process lifecycle, isolation and framing; the
+bridge owns how it talks to WorkBuddy or to its CLI. The plugin never retries a
+command run: it is **at-most-once**.
 
 The plugin does not ship a bridge for the official WorkBuddy desktop app or
 CLI. `test/fixtures/fake-workbuddy-command.js` is a test-only reference.

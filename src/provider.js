@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { WorkBuddyCloudTransport } from './cloud-transport.js';
 import { WorkBuddyCommandTransport } from './command-transport.js';
+import { WorkBuddyLocalTransport } from './local-transport.js';
 import { buildTaskPayload } from './envelope.js';
 import { WorkBuddyError, asWorkBuddyError, errorCode, safeDiagnostic } from './errors.js';
 
@@ -26,9 +27,11 @@ export class WorkBuddyProvider {
     this.ctx = ctx;
     this.onState = deps.onState;
     this.now = deps.now ?? (() => new Date());
-    this.transport = deps.transport ?? (config.transport === 'command'
-      ? new WorkBuddyCommandTransport(config, deps)
-      : new WorkBuddyCloudTransport(config, deps));
+    this.transport = deps.transport ?? (config.transport === 'local'
+      ? new WorkBuddyLocalTransport(config, deps)
+      : config.transport === 'command'
+        ? new WorkBuddyCommandTransport(config, deps)
+        : new WorkBuddyCloudTransport(config, deps));
   }
 
   #publish(snapshot) {

@@ -4,7 +4,9 @@ import { assertAllowedUrl, normalizeHostPatterns, validateHostPattern } from './
 
 const DEFAULTS = Object.freeze({
   providerName: 'workbuddy',
-  transport: 'cloud',
+  transport: 'local',
+  localCommand: '',
+  localOutputFormat: 'json',
   permission: 'deny',
   maxPromptBytes: 131072,
   maxOutputBytes: 1048576,
@@ -64,7 +66,9 @@ const LIMITS = Object.freeze({
 /** Schemastery schema used by the Cordis loader. Defaults mirror DEFAULTS. */
 export const Config = Schema.object({
   providerName: Schema.string().min(1).default(DEFAULTS.providerName),
-  transport: Schema.union(['cloud', 'command']).default(DEFAULTS.transport),
+  transport: Schema.union(['local', 'cloud', 'command']).default(DEFAULTS.transport),
+  localCommand: Schema.string().default(DEFAULTS.localCommand),
+  localOutputFormat: Schema.union(['json', 'text']).default(DEFAULTS.localOutputFormat),
   permission: Schema.union(['deny', 'allow_once']).default(DEFAULTS.permission),
   maxPromptBytes: Schema.number().step(1).min(LIMITS.maxPromptBytes).default(DEFAULTS.maxPromptBytes),
   maxOutputBytes: Schema.number().step(1).min(LIMITS.maxOutputBytes).default(DEFAULTS.maxOutputBytes),
@@ -179,7 +183,9 @@ export function resolveConfig(input = {}) {
   const c = { ...DEFAULTS, ...input };
 
   c.providerName = requireString(c.providerName, 'providerName');
-  if (!['cloud', 'command'].includes(c.transport)) throw invalid('transport', 'must be "cloud" or "command"');
+  if (!['local', 'cloud', 'command'].includes(c.transport)) throw invalid('transport', 'must be "local", "cloud" or "command"');
+  c.localCommand = requireString(c.localCommand, 'localCommand', { allowEmpty: true });
+  if (!['json', 'text'].includes(c.localOutputFormat)) throw invalid('localOutputFormat', 'must be "json" or "text"');
   if (!['deny', 'allow_once'].includes(c.permission)) throw invalid('permission', 'must be "deny" or "allow_once"');
   for (const field of Object.keys(LIMITS)) c[field] = requireInteger(c[field], field, LIMITS[field]);
   if (c.retryMaxDelayMs < c.retryBaseDelayMs) {
@@ -212,9 +218,10 @@ export function resolveConfig(input = {}) {
     throw invalid('clientId', 'clientId and refreshTokenEnv must be set together');
   }
 
-  if (c.transport === 'command') {
-    if (c.command.trim() === '') throw invalid('command', 'is required when transport is "command"');
-  } else {
+  if (c.transport === 'command' && c.command.trim() === '') {
+    throw invalid('command', 'is required when transport is "command"');
+  }
+  if (c.transport === 'cloud') {
     let url;
     try {
       url = assertAllowedUrl(c.apiBaseUrl, c.allowedApiHosts, {

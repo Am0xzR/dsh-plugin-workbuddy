@@ -4,10 +4,11 @@ DeepSeek Harness（DSH）插件：把 **WorkBuddy 作为外部子 agent** 接入
 
 - 官方入口：DSH `@deepseek-ai/dsh-subagent` 的 `SubagentProvider` 注册点 + `@deepseek-ai/dsh-tool-subagent` 的模型工具。
 - 云端链路：WorkBuddy OpenAPI（Cloud Task）+ ACP（SSE + JSON-RPC 2.0）。
-- 本地链路：`transport: command`，通过一个受信任的桥接可执行文件适配本机 WorkBuddy / CLI。
+- 本地链路（默认）：`transport: local`，直接调用本机 WorkBuddy 桌面端内置 CLI（`codebuddy -p`），复用本机登录态，不经过云端 OpenAPI。
+- 自定义桥接：`transport: command`，通过一个受信任的桥接可执行文件适配本机 WorkBuddy / CLI。
 - 目标 DSH 版本：`>=0.3.0-rc.4 <0.5.0`（已核对 `0.3.0-rc.4` 与 `0.4.0-alpha.2` 的 `SubagentProvider` / `dsh-tool-subagent` 契约一致）；Node.js `>=20`。
 
-> 验证边界：本仓库的 40 个自动化测试全部通过，其中云端测试使用本地 Mock 服务走真实 HTTP/SSE/JSON-RPC。**尚未连接真实 WorkBuddy 云端，也未在完整 DSH 宿主进程中启动验证**；本机为 Linux，Windows 分支只做了代码级处理，未在 Windows 上运行。
+> 验证边界：本仓库的 46 个自动化测试全部通过，其中本地链路测试通过注入的模拟子进程验证参数与输出解析，云端测试使用本地 Mock 服务走真实 HTTP/SSE/JSON-RPC。**尚未在真实 WorkBuddy 登录态或完整 DSH 宿主进程中启动验证**。
 
 ## 1. 架构与数据流
 
@@ -35,7 +36,7 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
 
 ## 2. 快速开始
 
-### 2.1 云端模式（默认）
+### 2.1 本地模式（默认）
 
 1. 安装依赖并运行测试（可选）：
 
@@ -44,20 +45,15 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
    npm test
    ```
 
-2. 在 DSH 使用的进程环境中提供 WorkBuddy 用户访问令牌（不要把令牌写入 patch 文件）：
+2. 确认本机已安装并登录 WorkBuddy 桌面端。插件会自动发现其内置 CLI（`codebuddy`），以 `codebuddy -p --output-format json` 执行任务；若自动发现失败，可显式指定 CLI 路径：
 
-   ```bash
-   export WORKBUDDY_ACCESS_TOKEN='...'
+   ```yaml
+   # profile 的 cordis.patch.yml → subagent-workbuddy.config
+   transport: local
+   localCommand: /path/to/codebuddy
    ```
 
-   令牌通过 WorkBuddy OAuth 2.1 授权码流程获取（见 WorkBuddy OpenAPI 文档）。插件只负责使用与刷新令牌，不实现浏览器授权页。可选刷新配置：
-
-   ```bash
-   export WORKBUDDY_REFRESH_TOKEN='...'
-   export WORKBUDDY_CLIENT_SECRET='...'
-   ```
-
-   对应配置：`refreshTokenEnv: WORKBUDDY_REFRESH_TOKEN`、`clientId: <应用 ID>`、`clientSecretEnv: WORKBUDDY_CLIENT_SECRET`。
+   也可设置环境变量 `WORKBUDDY_LOCAL_CLI`。本地模式复用本机登录态，**不需要** `WORKBUDDY_ACCESS_TOKEN`。当本机 WorkBuddy 不可用或调用失败时，插件返回明确错误码（`LOCAL_CLI_NOT_FOUND`、`LOCAL_CLI_START_FAILED`、`LOCAL_CLI_FAILED`、`LOCAL_CLI_PROTOCOL_ERROR`、`TASK_TIMEOUT`），不会抛出原始 stderr 或影响其他插件。
 
 3. 安装 bundle 并启动：
 
@@ -70,6 +66,8 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
    也可以使用本地目录：`dsh plugin --profile workbuddy add /path/to/dsh-plugin-workbuddy`；或先 `npm pack`，再 `dsh plugin add ./dsh-plugin-workbuddy-agent-0.1.0.tgz`。
 
    > 包名为 `dsh-plugin-workbuddy-agent`。npm 上的 `dsh-plugin-workbuddy` 是别人发布的同名包，它没有声明 `dsh.bundle`；按名字安装会得到 `declares no dsh.bundle`。请按 GitHub 地址或本地路径安装。
+
+   如需切回云端 OpenAPI 模式，在 `config` 中设置 `transport: cloud` 并提供 `WORKBUDDY_ACCESS_TOKEN`（见第 4.2 节）。
 
 安装后 bundle 会插入两行：
 
@@ -125,7 +123,7 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
 
 每次调用也可在 `workbuddy` 工具的 `description` 前加 `[model:模型名]` 覆盖默认模型，例如 `[model:DeepSeek-V4] 整理季度销售数据`；插件会剥离该前缀再把标签写入任务信封。优先顺序：`agentOptions.model` > `[model:...]` 前缀 > 配置 `model`；不在 `allowedModels` 中的模型返回 `MODEL_NOT_ALLOWED`。
 
-> **模型选择的边界**：WorkBuddy 公开 OpenAPI `POST /openapi/v2/tasks` 只接受 `prompt` 与 `name`，**没有 `model` 参数**。因此云端模式下模型是写入信封与任务指令的**软指定**，由 WorkBuddy 侧决定是否采用；插件不会修改账号或计费设置，也不绕过计费。命令模式（`transport: command`）会把 `model` 写入 stdin 信封，由受信任桥接器实现真实模型路由。模型标识仅限 `[A-Za-z0-9._:/-]`，不进入命令行或 HTTP 参数。
+> **模型选择的边界**：本地模式（`transport: local`）下 `model` 会作为 `--model` 参数传给本机 WorkBuddy CLI，是**真实模型选择**（如 `glm-5.1`、`deepseek-v3-2-volc`）；模型标识仅限 `[A-Za-z0-9._:/-]` 且通过参数数组传递，不经过 shell。云端模式（`transport: cloud`）下，WorkBuddy 公开 OpenAPI `POST /openapi/v2/tasks` 只接受 `prompt` 与 `name`，**没有 `model` 参数**，因此模型是写入信封与任务指令的**软指定**；`command` 模式则把 `model` 写入 stdin 信封由受信任桥接器处理。插件不会修改账号或计费设置，也不绕过计费。
 
 ## 3. 插件入口
 
@@ -159,7 +157,9 @@ export function apply(ctx, config) {
 | `queueTimeoutMs` | `60000` | 并发满时排队等待空槽的最长毫秒数；`0` 表示立即失败 |
 | `model` | `''` | 默认模型名；空字符串表示由 WorkBuddy 自行选择；仅 1–128 个 `[A-Za-z0-9._:/-]` 字符 |
 | `allowedModels` | `[]` | 可选模型白名单；非空时 `model` 与每次调用的模型都必须在此列表中 |
-| `transport` | `cloud` | `cloud`：WorkBuddy Cloud Task + ACP；`command`：本地桥接进程 |
+| `transport` | `local` | `local`：本机 WorkBuddy CLI（默认）；`cloud`：WorkBuddy Cloud Task + ACP；`command`：自定义本地桥接进程 |
+| `localCommand` | `''` | 本地 WorkBuddy CLI 的显式路径；留空时自动发现桌面端内置 CLI 与 PATH，也可用 `WORKBUDDY_LOCAL_CLI` 指定 |
+| `localOutputFormat` | `json` | 本地 CLI 输出格式：`json`（默认，解析 `result`/`is_error`/`stop_reason`）或 `text`（纯文本） |
 | `permission` | `deny` | 无人值守工具审批策略：`deny` 或 `allow_once`（不会选择 `allow_always`） |
 | `maxPromptBytes` | `131072` | 发往 WorkBuddy 的提示/信封字节上限（UTF-8） |
 | `maxOutputBytes` | `1048576` | 回传文本的字节上限；超出时截断并附加诊断说明 |
@@ -172,7 +172,7 @@ export function apply(ctx, config) {
 
 校验规则：退避上限必须 ≥ 基数；整数下限见 `LIMITS`；环境变量名必须匹配 `[A-Za-z_][A-Za-z0-9_]*`。
 
-### 4.2 云端（`transport: cloud`）
+### 4.2 云端（`transport: cloud`，本地模式不使用）
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -291,7 +291,7 @@ Provider 在每次状态变化时通过 `ctx.emit('workbuddy/status', event)` �
 
 补充：
 
-- 业务码映射：`AUTH_MISSING`、`AUTH_EXPIRED`、`AUTH_FAILED`、`AUTH_REFRESH_FAILED`、`AUTH_FORBIDDEN`、`URL_NOT_ALLOWED`、`TASK_CREATE_AMBIGUOUS`、`TASK_CREATE_FAILED`、`TASK_NOT_READY`、`TASK_FAILED`、`TASK_ARCHIVED`、`TASK_DELETED`、`TASK_ENDED`、`TASK_TIMEOUT`、`RESULT_UNAVAILABLE`、`ACP_AUTH_EXPIRED`、`ACP_RATE_LIMITED`、`ACP_UPSTREAM_UNAVAILABLE`、`ACP_TRANSPORT_FAILED`、`ACP_RPC_ERROR`、`ACP_CONNECTION_CLOSED`、`ACP_PROTOCOL_ERROR`、`RESPONSE_TOO_LARGE`、`COMMAND_START_FAILED`、`COMMAND_FAILED`、`COMMAND_PROTOCOL_ERROR`、`CWD_INVALID`、`PROMPT_EMPTY`、`PROMPT_UNSUPPORTED`、`PROMPT_TOO_LARGE`、`CONFIG_INVALID`、`SUBAGENT_LIMIT_REACHED`、`QUEUE_TIMEOUT`、`MODEL_INVALID`、`MODEL_NOT_ALLOWED`、`ABORTED`、`INTERNAL`。
+- 业务码映射：`AUTH_MISSING`、`AUTH_EXPIRED`、`AUTH_FAILED`、`AUTH_REFRESH_FAILED`、`AUTH_FORBIDDEN`、`URL_NOT_ALLOWED`、`TASK_CREATE_AMBIGUOUS`、`TASK_CREATE_FAILED`、`TASK_NOT_READY`、`TASK_FAILED`、`TASK_ARCHIVED`、`TASK_DELETED`、`TASK_ENDED`、`TASK_TIMEOUT`、`RESULT_UNAVAILABLE`、`ACP_AUTH_EXPIRED`、`ACP_RATE_LIMITED`、`ACP_UPSTREAM_UNAVAILABLE`、`ACP_TRANSPORT_FAILED`、`ACP_RPC_ERROR`、`ACP_CONNECTION_CLOSED`、`ACP_PROTOCOL_ERROR`、`RESPONSE_TOO_LARGE`、`COMMAND_START_FAILED`、`COMMAND_FAILED`、`COMMAND_PROTOCOL_ERROR`、`CWD_INVALID`、`PROMPT_EMPTY`、`PROMPT_UNSUPPORTED`、`PROMPT_TOO_LARGE`、`CONFIG_INVALID`、`SUBAGENT_LIMIT_REACHED`、`QUEUE_TIMEOUT`、`MODEL_INVALID`、`MODEL_NOT_ALLOWED`、`LOCAL_CLI_NOT_FOUND`、`LOCAL_CLI_START_FAILED`、`LOCAL_CLI_FAILED`、`LOCAL_CLI_PROTOCOL_ERROR`、`ABORTED`、`INTERNAL`。
 - 取消/释放：`dispose()` 幂等，触发后停止重试与轮询；若 ACP 会话已加载，会尽力用较短超时发送 `session/cancel`，然后关闭 SSE。
 - 云端限制：WorkBuddy 公开 OpenAPI 没有“取消/删除云任务”接口。取消或超时后插件立即释放本地资源并返回 `aborted` / `TASK_TIMEOUT`，但云端任务可能继续运行；主 agent 不应把该任务当作已撤销。
 - 进程级故障恢复不在范围内：DSH 进程重启后不会自动续跑已接受的外部任务（ACP 未提供可靠的跨进程恢复保证）。
@@ -329,7 +329,7 @@ npm install
 npm test
 ```
 
-当前结果：**40 个测试，40 通过，0 失败**（Node.js v24.22.1，`node --test`）。
+当前结果：**46 个测试，46 通过，0 失败**（Node.js v24.22.1，`node --test`）。
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
@@ -338,6 +338,7 @@ npm test
 | `test/config.test.js` | 默认值、Schemastery 与 `resolveConfig` 一致性、范围/枚举/环境变量名/刷新配对校验、主机白名单与 URL 安全 |
 | `test/core.test.js` | 插件入口与 `apply`、bundle patch 行、信封结构与上下文隔离、SSE 解析与大小限制、退避与重试策略、UTF-8 截断 |
 | `test/limits.test.js` | 并发槽位排队与释放、排队超时/取消、总数上限与失败退还名额、模型优先级/label 前缀/白名单 |
+| `test/local.test.js` | 本地 CLI 发现与缺失提示、`-p` 参数与 stdin 信封、JSON 输出映射、非零退出/非法输出/脱敏、超时与释放、跨平台 spawn 形式 |
 | `test/helpers/mock-workbuddy.js` | Mock 服务实现：`/openapi/v2/tasks`、`/openapi/v2/tasks/{id}`、`/openapi/v2/token`、`/acp`（SSE + JSON-RPC）、`/api/session/artifacts` |
 | `test/fixtures/fake-workbuddy-command.js` | 仅测试用的命令桥接参考实现 |
 
@@ -352,6 +353,7 @@ npm test
 - ACP 断线恢复依赖服务端允许重新 `session/load`、能回放旧响应或提供 overview artifact；三者都不可用时返回 `RESULT_UNAVAILABLE`。
 - 进程内状态与 OAuth 令牌不持久化；DSH 重启后不续跑外部任务。
 - 插件实现按 DSH `0.3.0-rc.4` ～ `0.4.0-alpha.2` 的 provider 契约编写（两者 `registerProvider`、`SubagentProvider.start`、`dsh-tool-subagent` 的 `provider`/`toolName`/`maxDepth: provider-managed` 配置均一致；0.3.x 的 `SubagentCapabilities` 额外含 `outputSchema`，本插件不请求该能力，缺省等价于 `false`）。安装时 `engines.dsh` 会拒绝范围外的版本。升级 DSH 后请先运行测试并核对 `SubagentProvider` 契约。
+- 本地模式（`transport: local`）依赖本机 WorkBuddy 桌面端已安装、已登录且其内置 CLI 可用；CLI 版本或参数变动时可通过 `localCommand` 指向兼容版本或切回 `cloud` / `command` 模式。
 - `command` 模式需要自行提供并信任本机桥接程序；插件只包含测试用假实现。
 
 ## 参考

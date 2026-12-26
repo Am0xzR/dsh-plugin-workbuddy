@@ -17,9 +17,12 @@
         # per-call override with "[model:MODEL_NAME] ..." in the workbuddy tool description.
         model: ''
         allowedModels: []
+        # "local" calls the installed local WorkBuddy CLI (codebuddy -p); default.
         # "cloud" uses the official WorkBuddy Cloud Task + ACP API.
-        # "command" uses a local WorkBuddy bridge executable (configure command/commandArgs).
-        transport: cloud
+        # "command" uses a custom local bridge executable (configure command/commandArgs).
+        transport: local
+        localCommand: ''        # optional explicit path to the local WorkBuddy CLI
+        localOutputFormat: json # json or text
         # Unattended ACP tool approval: "deny" (default) or "allow_once". Never allows "always".
         permission: deny
         apiBaseUrl: https://www.workbuddy.cn/openapi/v2
