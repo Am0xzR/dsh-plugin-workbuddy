@@ -12,7 +12,7 @@
         maxConcurrentRuns: 2
         maxTotalRuns: 0
         queueTimeoutMs: 60000
-        # Model selection is a prompt-level hint (WorkBuddy OpenAPI /tasks has no model field).
+        # Model selection: "--model" for the local CLI, prompt-level hint for cloud mode.
         # Empty = WorkBuddy chooses; allowedModels = optional whitelist;
         # per-call override with "[model:MODEL_NAME] ..." in the workbuddy tool description.
         model: ''
@@ -52,7 +52,7 @@
         retryBaseDelayMs: 500
         retryMaxDelayMs: 10000
         disposeGraceMs: 3000
-        # Command transport fields (ignored in cloud mode).
+        # Command bridge fields (used only when transport: command).
         command: ''
         commandArgs: []
         commandShell: false
