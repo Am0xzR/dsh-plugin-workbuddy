@@ -1,5 +1,5 @@
 {
-  "name": "dsh-plugin-workbuddy",
+  "name": "dsh-plugin-workbuddy-agent",
   "version": "0.1.0",
   "description": "DeepSeek Harness subagent provider that delegates tasks to WorkBuddy over its Cloud Task/ACP API or a local command bridge.",
   "type": "module",

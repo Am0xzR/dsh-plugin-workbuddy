@@ -1,9 +1,9 @@
-# Bundle layer for dsh-plugin-workbuddy.
+# Bundle layer for dsh-plugin-workbuddy-agent.
 # Users can override either row by id in the profile's cordis.patch.yml.
 # Secrets are NOT stored here: the cloud transport reads env var names below.
 - insert:
     - id: subagent-workbuddy
-      name: dsh-plugin-workbuddy
+      name: dsh-plugin-workbuddy-agent
       config:
         # Registry name on ctx.subagents; keep in sync with tool-subagent-workbuddy.provider.
         providerName: workbuddy
