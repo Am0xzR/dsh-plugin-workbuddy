@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "description": "DeepSeek Harness subagent provider that delegates tasks to WorkBuddy over its Cloud Task/ACP API or a local command bridge.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Am0xzR/dsh-plugin-workbuddy.git"
+  },
   "main": "src/index.js",
   "types": "src/index.d.ts",
   "exports": {
@@ -25,7 +29,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.4.0-alpha.2 <0.5.0",
+    "dsh": ">=0.3.0-rc.4 <0.5.0",
     "node": ">=20"
   },
   "scripts": {
@@ -36,7 +40,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.0 <5",
-    "@deepseek-ai/dsh-subagent": ">=0.4.0-alpha.2 <0.5.0"
+    "@deepseek-ai/dsh-subagent": ">=0.3.0-rc.4 <0.5.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

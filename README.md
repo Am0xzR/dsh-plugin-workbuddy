@@ -5,7 +5,7 @@ DeepSeek Harness（DSH）插件：把 **WorkBuddy 作为外部子 agent** 接入
 - 官方入口：DSH `@deepseek-ai/dsh-subagent` 的 `SubagentProvider` 注册点 + `@deepseek-ai/dsh-tool-subagent` 的模型工具。
 - 云端链路：WorkBuddy OpenAPI（Cloud Task）+ ACP（SSE + JSON-RPC 2.0）。
 - 本地链路：`transport: command`，通过一个受信任的桥接可执行文件适配本机 WorkBuddy / CLI。
-- 目标 DSH 版本：`>=0.4.0-alpha.2 <0.5.0`（按 DSH master 的 provider 契约实现）；Node.js `>=20`。
+- 目标 DSH 版本：`>=0.3.0-rc.4 <0.5.0`（已核对 `0.3.0-rc.4` 与 `0.4.0-alpha.2` 的 `SubagentProvider` / `dsh-tool-subagent` 契约一致）；Node.js `>=20`。
 
 > 验证边界：本仓库的 35 个自动化测试全部通过，其中云端测试使用本地 Mock 服务走真实 HTTP/SSE/JSON-RPC。**尚未连接真实 WorkBuddy 云端，也未在完整 DSH 宿主进程中启动验证**；本机为 Linux，Windows 分支只做了代码级处理，未在 Windows 上运行。
 
@@ -326,7 +326,7 @@ npm test
 - 云端没有取消任务 API，取消/超时只保证本地及时结算与释放，不保证远端停止。
 - ACP 断线恢复依赖服务端允许重新 `session/load`、能回放旧响应或提供 overview artifact；三者都不可用时返回 `RESULT_UNAVAILABLE`。
 - 进程内状态与 OAuth 令牌不持久化；DSH 重启后不续跑外部任务。
-- 插件实现按 DSH `0.4.0-alpha.2` 时代的 provider 契约编写；安装时 `engines.dsh` 会拒绝其他主/次版本。升级 DSH 后请先运行测试并核对 `SubagentProvider` 契约。
+- 插件实现按 DSH `0.3.0-rc.4` ～ `0.4.0-alpha.2` 的 provider 契约编写（两者 `registerProvider`、`SubagentProvider.start`、`dsh-tool-subagent` 的 `provider`/`toolName`/`maxDepth: provider-managed` 配置均一致；0.3.x 的 `SubagentCapabilities` 额外含 `outputSchema`，本插件不请求该能力，缺省等价于 `false`）。安装时 `engines.dsh` 会拒绝范围外的版本。升级 DSH 后请先运行测试并核对 `SubagentProvider` 契约。
 - `command` 模式需要自行提供并信任本机桥接程序；插件只包含测试用假实现。
 
 ## 参考
