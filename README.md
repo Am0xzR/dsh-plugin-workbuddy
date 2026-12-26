@@ -1,4 +1,4 @@
-# dsh-plugin-workbuddy
+# dsh-plugin-workbuddy-agent
 
 DeepSeek Harness（DSH）插件：把 **WorkBuddy 作为外部子 agent** 接入 DSH，由 DSH 主 agent 负责任务分配与结果汇总，WorkBuddy 负责执行并回传最终结果。
 
@@ -62,18 +62,20 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
 3. 安装 bundle 并启动：
 
    ```bash
-   dsh plugin --profile workbuddy add /path/to/dsh-plugin-workbuddy
-   dsh --profile workbuddy --dump-config   # 应出现 # == dsh-plugin-workbuddy 层
+   dsh plugin --profile workbuddy add github:Am0xzR/dsh-plugin-workbuddy
+   dsh --profile workbuddy --dump-config   # 应出现 # == dsh-plugin-workbuddy-agent 层
    dsh --profile workbuddy
    ```
 
-也可先 `npm pack`，再 `dsh plugin --profile workbuddy add ./dsh-plugin-workbuddy-0.1.0.tgz`。
+   也可以使用本地目录：`dsh plugin --profile workbuddy add /path/to/dsh-plugin-workbuddy`；或先 `npm pack`，再 `dsh plugin add ./dsh-plugin-workbuddy-agent-0.1.0.tgz`。
+
+   > 包名为 `dsh-plugin-workbuddy-agent`。npm 上的 `dsh-plugin-workbuddy` 是别人发布的同名包，它没有声明 `dsh.bundle`；按名字安装会得到 `declares no dsh.bundle`。请按 GitHub 地址或本地路径安装。
 
 安装后 bundle 会插入两行：
 
 | 行 id | 插件 | 作用 |
 | --- | --- | --- |
-| `subagent-workbuddy` | `dsh-plugin-workbuddy` | 注册名为 `workbuddy` 的 `SubagentProvider` |
+| `subagent-workbuddy` | `dsh-plugin-workbuddy-agent` | 注册名为 `workbuddy` 的 `SubagentProvider` |
 | `tool-subagent-workbuddy` | `@deepseek-ai/dsh-tool-subagent` | 暴露模型工具 `workbuddy`，`provider: workbuddy`，`maxDepth: provider-managed` |
 
 主 agent 直接使用工具 `workbuddy`，例如：
@@ -94,7 +96,7 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
 
 ```yaml
 - id: subagent-workbuddy
-  name: dsh-plugin-workbuddy
+  name: dsh-plugin-workbuddy-agent
   config:
     providerName: workbuddy
     transport: command
