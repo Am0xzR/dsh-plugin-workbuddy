@@ -16,6 +16,10 @@ export class WorkBuddyProvider {
   /** WorkBuddy never receives the parent transcript; context crosses only through the explicit envelope. */
   inheritsParentContext = false;
 
+  #active = 0;
+  #totalCalls = 0;
+  #waiters = [];
+
   constructor(name, config, ctx, deps = {}) {
     this.name = name;
     this.config = config;
@@ -33,9 +37,73 @@ export class WorkBuddyProvider {
     try { this.onState?.(event); } catch { /* observers must not break runs */ }
   }
 
+  /**
+   * Acquire one concurrency slot. `maxConcurrentRuns === 0` means unlimited.
+   * On success the caller owns one slot and must call `#releaseSlot()` exactly once.
+   */
+  async #acquireSlot(signal) {
+    if (this.config.maxConcurrentRuns === 0) return;
+    if (this.#active < this.config.maxConcurrentRuns) {
+      this.#active += 1;
+      return;
+    }
+    const timeoutMs = this.config.queueTimeoutMs;
+    return new Promise((resolve, reject) => {
+      const waiter = { grant: null, cleanup: null };
+      const finish = (fn, value) => {
+        waiter.cleanup?.();
+        fn(value);
+      };
+      const onAbort = () => finish(reject, new WorkBuddyError(
+        'ABORTED',
+        'WorkBuddy run was aborted while waiting for a subagent slot (code: ABORTED; stage: queue).',
+        { stage: 'queue' },
+      ));
+      const timer = timeoutMs > 0 ? setTimeout(() => finish(reject, new WorkBuddyError(
+        'QUEUE_TIMEOUT',
+        'WorkBuddy run timed out waiting for a subagent slot (code: QUEUE_TIMEOUT; stage: queue).',
+        { stage: 'queue' },
+      )), timeoutMs) : null;
+      waiter.cleanup = () => {
+        if (timer !== null) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        const index = this.#waiters.indexOf(waiter);
+        if (index >= 0) this.#waiters.splice(index, 1);
+      };
+      waiter.grant = () => {
+        this.#active += 1;
+        finish(resolve, undefined);
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.#waiters.push(waiter);
+    });
+  }
+
+  #releaseSlot() {
+    if (this.config.maxConcurrentRuns === 0) return;
+    this.#active -= 1;
+    const next = this.#waiters.shift();
+    if (next) next.grant();
+  }
+
+  #limitError(kind) {
+    return new WorkBuddyError(
+      'SUBAGENT_LIMIT_REACHED',
+      `WorkBuddy subagent limit reached (code: SUBAGENT_LIMIT_REACHED; limit: ${kind}; maxConcurrentRuns: ${this.config.maxConcurrentRuns}; maxTotalRuns: ${this.config.maxTotalRuns}).`,
+      { stage: 'queue' },
+    );
+  }
+
   async start(request) {
     if (request?.signal?.aborted) {
       throw new WorkBuddyError('ABORTED', 'WorkBuddy request was aborted before startup (code: ABORTED; stage: start).', { stage: 'start' });
+    }
+    if (this.config.maxTotalRuns > 0 && this.#totalCalls >= this.config.maxTotalRuns) {
+      throw this.#limitError('maxTotalRuns');
     }
     const runId = randomUUID();
     let payload;
@@ -44,6 +112,24 @@ export class WorkBuddyProvider {
     } catch (error) {
       throw asWorkBuddyError(error, { stage: 'prompt' });
     }
+
+    // Reserve the total-call budget before waiting so queued runs cannot overshoot it.
+    this.#totalCalls += 1;
+    let callCommitted = false;
+    try {
+      await this.#acquireSlot(request.signal);
+    } catch (error) {
+      this.#totalCalls -= 1;
+      throw asWorkBuddyError(error, { stage: 'queue' });
+    }
+
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.#releaseSlot();
+    };
+
     const onState = (snapshot) => this.#publish(snapshot);
     let run;
     try {
@@ -58,8 +144,11 @@ export class WorkBuddyProvider {
         signal: request.signal,
         onState,
       });
+      callCommitted = true;
     } catch (error) {
-      const safe = asWorkBuddyError(error, { stage: 'start' });
+      release();
+      if (!callCommitted) this.#totalCalls -= 1;
+      const safe = asWorkBuddyError(error, { stage: 'start', code: 'TASK_CREATE_FAILED' });
       try { this.ctx.logger?.warn?.(`subagent-workbuddy "${this.name}": start failed (code: ${safe.code}; stage: ${safe.stage}).`); } catch { /* logging is optional */ }
       throw safe;
     }
@@ -67,13 +156,18 @@ export class WorkBuddyProvider {
     const result = run.result.catch((error) => {
       const safe = asWorkBuddyError(error, { stage: 'run' });
       return { output: [], diagnostic: safeDiagnostic(safe), stopReason: 'error' };
-    });
+    }).finally(release);
     result.then((value) => {
       if (value.stopReason !== 'completed') {
         try { this.ctx.logger?.warn?.(`subagent-workbuddy "${this.name}": run ended (stopReason: ${value.stopReason}).`); } catch { /* logging is optional */ }
       }
     }, () => {});
-    return { id: run.id, result, dispose: run.dispose };
+    const dispose = () => {
+      const pending = run.dispose();
+      release();
+      return pending;
+    };
+    return { id: run.id, result, dispose };
   }
 }
 

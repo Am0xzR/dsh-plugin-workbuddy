@@ -50,6 +50,24 @@ test('config: validates ranges, enums, env names and refresh pairing', () => {
   assert.throws(() => resolveConfig({ clientId: 'client-1' }), configError());
 });
 
+test('config: validates subagent limits and model selection', () => {
+  const defaults = resolveConfig({});
+  assert.equal(defaults.maxConcurrentRuns, 2);
+  assert.equal(defaults.maxTotalRuns, 0);
+  assert.equal(defaults.queueTimeoutMs, 60000);
+  assert.equal(defaults.model, '');
+  assert.deepEqual(defaults.allowedModels, []);
+  assert.ok(Object.isFrozen(defaults.allowedModels));
+
+  assert.equal(resolveConfig({ maxConcurrentRuns: 0, maxTotalRuns: 5, model: 'GLM-5.3', allowedModels: ['GLM-5.3'] }).model, 'GLM-5.3');
+  assert.throws(() => resolveConfig({ maxConcurrentRuns: -1 }), configError());
+  assert.throws(() => resolveConfig({ maxTotalRuns: 1.5 }), configError());
+  assert.throws(() => resolveConfig({ queueTimeoutMs: -1 }), configError());
+  assert.throws(() => resolveConfig({ model: 'bad model' }), configError());
+  assert.throws(() => resolveConfig({ model: 'GLM-5.3', allowedModels: ['DeepSeek-V4'] }), configError());
+  assert.throws(() => resolveConfig({ allowedModels: ['GLM-5.3', 123] }), configError());
+});
+
 test('config: loopback HTTP is allowed only with explicit opt-in and allowlist', () => {
   const input = {
     transport: 'cloud',

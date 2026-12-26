@@ -1,7 +1,9 @@
+import { normalizeModelName } from './config.js';
 import { WorkBuddyError } from './errors.js';
 import { byteLength, sanitizeLabel } from './text.js';
 
 export const ENVELOPE_PROTOCOL = 'dsh-workbuddy/v1';
+const LABEL_MODEL_RE = /^\[model:([^\]]{1,128})\]\s*(.*)$/s;
 
 /**
  * External WorkBuddy children never receive the parent transcript. The parent
@@ -27,17 +29,65 @@ function promptError(code, detail) {
 }
 
 /**
+ * Parse an optional per-call model selector from the DSH tool's `description`
+ * (delivered as `request.label`): `[model:GLM-5.3] Do the work`.
+ * An invalid selector is ignored rather than mangling the label.
+ */
+export function parseLabelModel(label) {
+  if (typeof label !== 'string') return null;
+  const match = LABEL_MODEL_RE.exec(label);
+  if (!match) return null;
+  const model = normalizeModelName(match[1]);
+  if (model === null) return null;
+  const cleanLabel = match[2].trim();
+  return { model, label: cleanLabel === '' ? 'workbuddy task' : cleanLabel };
+}
+
+/**
+ * Resolve the model for one run, in priority order:
+ * per-call `agentOptions.model` / `request.model`, `[model:...]` label prefix,
+ * then the configured default `model`. Returns null when unset (WorkBuddy picks).
+ */
+export function resolveModel(request, config) {
+  const explicit = request?.agentOptions?.model ?? request?.model;
+  const fromLabel = parseLabelModel(request?.label);
+  const raw = explicit !== undefined && explicit !== null && explicit !== ''
+    ? explicit
+    : fromLabel?.model ?? config.model;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const model = normalizeModelName(raw);
+  if (model === null) {
+    throw new WorkBuddyError(
+      'MODEL_INVALID',
+      'WorkBuddy model rejected (code: MODEL_INVALID; expected 1-128 characters of [A-Za-z0-9._:/-]).',
+      { stage: 'prompt' },
+    );
+  }
+  const allowed = Array.isArray(config.allowedModels) ? config.allowedModels : [];
+  if (allowed.length > 0 && !allowed.includes(model)) {
+    throw new WorkBuddyError(
+      'MODEL_NOT_ALLOWED',
+      'WorkBuddy model rejected (code: MODEL_NOT_ALLOWED; not in allowedModels).',
+      { stage: 'prompt' },
+    );
+  }
+  return model;
+}
+
+/**
  * Build the explicit, versioned task envelope sent to WorkBuddy.
  * Only metadata and the caller's prompt cross the platform boundary.
  */
 export function buildEnvelope(request, config, { runId, now = new Date() } = {}) {
   const prompt = extractPromptText(request.prompt);
-  const label = sanitizeLabel(request.label, 'workbuddy task');
+  const labelModel = parseLabelModel(request.label);
+  const label = sanitizeLabel(labelModel ? labelModel.label : request.label, 'workbuddy task');
+  const model = resolveModel(request, config);
   const parentId = request.parent && typeof request.parent.id === 'string' && request.parent.id.length > 0
     ? request.parent.id
     : 'unknown';
   const cwd = typeof request.cwd === 'string' && request.cwd.length > 0 ? request.cwd : '.';
-  return {
+  const envelope = {
     protocol: ENVELOPE_PROTOCOL,
     taskId: runId,
     createdAt: now.toISOString(),
@@ -55,19 +105,23 @@ export function buildEnvelope(request, config, { runId, now = new Date() } = {})
     },
     limits: { maxOutputBytes: config.maxOutputBytes },
   };
+  if (model !== null) envelope.model = model;
+  return envelope;
 }
 
 /** Natural-language instruction plus a fenced JSON envelope for WorkBuddy cloud tasks. */
 export function renderCloudPrompt(envelope) {
-  return [
+  const lines = [
     'You are a WorkBuddy subagent working for a DeepSeek Harness parent agent.',
     'Execute the task in the JSON envelope below. Return the final result and key evidence as plain text.',
     'Do not ask follow-up questions. If the task cannot be done, explain the limitation in the final answer.',
     'Do not reveal credentials or environment variables.',
-    '<dsh-workbuddy-task>',
-    JSON.stringify(envelope, null, 2),
-    '</dsh-workbuddy-task>',
-  ].join('\n');
+  ];
+  if (envelope.model) {
+    lines.push(`Use the WorkBuddy model "${envelope.model}" for this task when available; do not modify account or billing settings.`);
+  }
+  lines.push('<dsh-workbuddy-task>', JSON.stringify(envelope, null, 2), '</dsh-workbuddy-task>');
+  return lines.join('\n');
 }
 
 export function makeTaskName(prefix, label) {

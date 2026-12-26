@@ -7,7 +7,7 @@ DeepSeek Harness（DSH）插件：把 **WorkBuddy 作为外部子 agent** 接入
 - 本地链路：`transport: command`，通过一个受信任的桥接可执行文件适配本机 WorkBuddy / CLI。
 - 目标 DSH 版本：`>=0.3.0-rc.4 <0.5.0`（已核对 `0.3.0-rc.4` 与 `0.4.0-alpha.2` 的 `SubagentProvider` / `dsh-tool-subagent` 契约一致）；Node.js `>=20`。
 
-> 验证边界：本仓库的 35 个自动化测试全部通过，其中云端测试使用本地 Mock 服务走真实 HTTP/SSE/JSON-RPC。**尚未连接真实 WorkBuddy 云端，也未在完整 DSH 宿主进程中启动验证**；本机为 Linux，Windows 分支只做了代码级处理，未在 Windows 上运行。
+> 验证边界：本仓库的 40 个自动化测试全部通过，其中云端测试使用本地 Mock 服务走真实 HTTP/SSE/JSON-RPC。**尚未连接真实 WorkBuddy 云端，也未在完整 DSH 宿主进程中启动验证**；本机为 Linux，Windows 分支只做了代码级处理，未在 Windows 上运行。
 
 ## 1. 架构与数据流
 
@@ -108,6 +108,25 @@ WorkBuddy 是**一次性外部执行**：每次委派对应一个新的 WorkBudd
 
 工具行不需要改动。命令桥接协议见 [docs/command-bridge.md](docs/command-bridge.md)；参考实现（仅测试用）在 `test/fixtures/fake-workbuddy-command.js`。插件不内置官方 WorkBuddy 桌面端 / CLI 的桥接器。
 
+### 2.3 子代理数量与模型选择
+
+在 profile 的 `cordis.patch.yml` 中覆盖 `subagent-workbuddy` 行的 `config`（见第 4.1 节）：
+
+```yaml
+- id: subagent-workbuddy
+  name: dsh-plugin-workbuddy-agent
+  config:
+    maxConcurrentRuns: 2      # 同时最多 2 个子代理；0 = 不限
+    maxTotalRuns: 10          # 累计最多 10 个；0 = 不限
+    queueTimeoutMs: 60000     # 满额排队等待上限；0 = 立即失败
+    model: GLM-5.3            # 默认模型；留空由 WorkBuddy 自动选择
+    allowedModels: [GLM-5.3, DeepSeek-V4]
+```
+
+每次调用也可在 `workbuddy` 工具的 `description` 前加 `[model:模型名]` 覆盖默认模型，例如 `[model:DeepSeek-V4] 整理季度销售数据`；插件会剥离该前缀再把标签写入任务信封。优先顺序：`agentOptions.model` > `[model:...]` 前缀 > 配置 `model`；不在 `allowedModels` 中的模型返回 `MODEL_NOT_ALLOWED`。
+
+> **模型选择的边界**：WorkBuddy 公开 OpenAPI `POST /openapi/v2/tasks` 只接受 `prompt` 与 `name`，**没有 `model` 参数**。因此云端模式下模型是写入信封与任务指令的**软指定**，由 WorkBuddy 侧决定是否采用；插件不会修改账号或计费设置，也不绕过计费。命令模式（`transport: command`）会把 `model` 写入 stdin 信封，由受信任桥接器实现真实模型路由。模型标识仅限 `[A-Za-z0-9._:/-]`，不进入命令行或 HTTP 参数。
+
 ## 3. 插件入口
 
 `src/index.js` 使用 Cordis 具名导出（不提供默认导出，避免 loader 丢失 `inject`）：
@@ -135,6 +154,11 @@ export function apply(ctx, config) {
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `providerName` | `workbuddy` | 注册到 `ctx.subagents` 的名称；需与工具行 `provider` 一致 |
+| `maxConcurrentRuns` | `2` | 最大并发子代理数；`0` 表示不限；超出的委派排队等待，收到 `QUEUE_TIMEOUT` 或父信号取消时失败 |
+| `maxTotalRuns` | `0` | 本插件实例累计可启动的子代理总数；`0` 表示不限；达到上限后拒绝新委派（`SUBAGENT_LIMIT_REACHED`），启动失败会退还名额 |
+| `queueTimeoutMs` | `60000` | 并发满时排队等待空槽的最长毫秒数；`0` 表示立即失败 |
+| `model` | `''` | 默认模型名；空字符串表示由 WorkBuddy 自行选择；仅 1–128 个 `[A-Za-z0-9._:/-]` 字符 |
+| `allowedModels` | `[]` | 可选模型白名单；非空时 `model` 与每次调用的模型都必须在此列表中 |
 | `transport` | `cloud` | `cloud`：WorkBuddy Cloud Task + ACP；`command`：本地桥接进程 |
 | `permission` | `deny` | 无人值守工具审批策略：`deny` 或 `allow_once`（不会选择 `allow_always`） |
 | `maxPromptBytes` | `131072` | 发往 WorkBuddy 的提示/信封字节上限（UTF-8） |
@@ -267,7 +291,7 @@ Provider 在每次状态变化时通过 `ctx.emit('workbuddy/status', event)` �
 
 补充：
 
-- 业务码映射：`AUTH_MISSING`、`AUTH_EXPIRED`、`AUTH_FAILED`、`AUTH_REFRESH_FAILED`、`AUTH_FORBIDDEN`、`URL_NOT_ALLOWED`、`TASK_CREATE_AMBIGUOUS`、`TASK_CREATE_FAILED`、`TASK_NOT_READY`、`TASK_FAILED`、`TASK_ARCHIVED`、`TASK_DELETED`、`TASK_ENDED`、`TASK_TIMEOUT`、`RESULT_UNAVAILABLE`、`ACP_AUTH_EXPIRED`、`ACP_RATE_LIMITED`、`ACP_UPSTREAM_UNAVAILABLE`、`ACP_TRANSPORT_FAILED`、`ACP_RPC_ERROR`、`ACP_CONNECTION_CLOSED`、`ACP_PROTOCOL_ERROR`、`RESPONSE_TOO_LARGE`、`COMMAND_START_FAILED`、`COMMAND_FAILED`、`COMMAND_PROTOCOL_ERROR`、`CWD_INVALID`、`PROMPT_EMPTY`、`PROMPT_UNSUPPORTED`、`PROMPT_TOO_LARGE`、`CONFIG_INVALID`、`ABORTED`、`INTERNAL`。
+- 业务码映射：`AUTH_MISSING`、`AUTH_EXPIRED`、`AUTH_FAILED`、`AUTH_REFRESH_FAILED`、`AUTH_FORBIDDEN`、`URL_NOT_ALLOWED`、`TASK_CREATE_AMBIGUOUS`、`TASK_CREATE_FAILED`、`TASK_NOT_READY`、`TASK_FAILED`、`TASK_ARCHIVED`、`TASK_DELETED`、`TASK_ENDED`、`TASK_TIMEOUT`、`RESULT_UNAVAILABLE`、`ACP_AUTH_EXPIRED`、`ACP_RATE_LIMITED`、`ACP_UPSTREAM_UNAVAILABLE`、`ACP_TRANSPORT_FAILED`、`ACP_RPC_ERROR`、`ACP_CONNECTION_CLOSED`、`ACP_PROTOCOL_ERROR`、`RESPONSE_TOO_LARGE`、`COMMAND_START_FAILED`、`COMMAND_FAILED`、`COMMAND_PROTOCOL_ERROR`、`CWD_INVALID`、`PROMPT_EMPTY`、`PROMPT_UNSUPPORTED`、`PROMPT_TOO_LARGE`、`CONFIG_INVALID`、`SUBAGENT_LIMIT_REACHED`、`QUEUE_TIMEOUT`、`MODEL_INVALID`、`MODEL_NOT_ALLOWED`、`ABORTED`、`INTERNAL`。
 - 取消/释放：`dispose()` 幂等，触发后停止重试与轮询；若 ACP 会话已加载，会尽力用较短超时发送 `session/cancel`，然后关闭 SSE。
 - 云端限制：WorkBuddy 公开 OpenAPI 没有“取消/删除云任务”接口。取消或超时后插件立即释放本地资源并返回 `aborted` / `TASK_TIMEOUT`，但云端任务可能继续运行；主 agent 不应把该任务当作已撤销。
 - 进程级故障恢复不在范围内：DSH 进程重启后不会自动续跑已接受的外部任务（ACP 未提供可靠的跨进程恢复保证）。
@@ -305,7 +329,7 @@ npm install
 npm test
 ```
 
-当前结果：**35 个测试，35 通过，0 失败**（Node.js v24.22.1，`node --test`）。
+当前结果：**40 个测试，40 通过，0 失败**（Node.js v24.22.1，`node --test`）。
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
@@ -313,6 +337,7 @@ npm test
 | `test/command.test.js` | stdout NDJSON 最终结果、stdin 信封、CRLF/分片、环境变量白名单、非零退出与 stderr 不泄露、非法 JSON、拒绝、进程树终止、超时、启动前拒绝 |
 | `test/config.test.js` | 默认值、Schemastery 与 `resolveConfig` 一致性、范围/枚举/环境变量名/刷新配对校验、主机白名单与 URL 安全 |
 | `test/core.test.js` | 插件入口与 `apply`、bundle patch 行、信封结构与上下文隔离、SSE 解析与大小限制、退避与重试策略、UTF-8 截断 |
+| `test/limits.test.js` | 并发槽位排队与释放、排队超时/取消、总数上限与失败退还名额、模型优先级/label 前缀/白名单 |
 | `test/helpers/mock-workbuddy.js` | Mock 服务实现：`/openapi/v2/tasks`、`/openapi/v2/tasks/{id}`、`/openapi/v2/token`、`/acp`（SSE + JSON-RPC）、`/api/session/artifacts` |
 | `test/fixtures/fake-workbuddy-command.js` | 仅测试用的命令桥接参考实现 |
 

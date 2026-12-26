@@ -9,6 +9,11 @@ const DEFAULTS = Object.freeze({
   maxPromptBytes: 131072,
   maxOutputBytes: 1048576,
   taskTimeoutMs: 900000,
+  maxConcurrentRuns: 2,
+  maxTotalRuns: 0,
+  queueTimeoutMs: 60000,
+  model: '',
+  allowedModels: [],
   maxRetries: 3,
   retryBaseDelayMs: 500,
   retryMaxDelayMs: 10000,
@@ -39,6 +44,9 @@ const LIMITS = Object.freeze({
   maxPromptBytes: 1,
   maxOutputBytes: 1,
   taskTimeoutMs: 1000,
+  maxConcurrentRuns: 0,
+  maxTotalRuns: 0,
+  queueTimeoutMs: 0,
   maxRetries: 0,
   retryBaseDelayMs: 0,
   retryMaxDelayMs: 0,
@@ -61,6 +69,11 @@ export const Config = Schema.object({
   maxPromptBytes: Schema.number().step(1).min(LIMITS.maxPromptBytes).default(DEFAULTS.maxPromptBytes),
   maxOutputBytes: Schema.number().step(1).min(LIMITS.maxOutputBytes).default(DEFAULTS.maxOutputBytes),
   taskTimeoutMs: Schema.number().step(1).min(LIMITS.taskTimeoutMs).default(DEFAULTS.taskTimeoutMs),
+  maxConcurrentRuns: Schema.number().step(1).min(LIMITS.maxConcurrentRuns).default(DEFAULTS.maxConcurrentRuns),
+  maxTotalRuns: Schema.number().step(1).min(LIMITS.maxTotalRuns).default(DEFAULTS.maxTotalRuns),
+  queueTimeoutMs: Schema.number().step(1).min(LIMITS.queueTimeoutMs).default(DEFAULTS.queueTimeoutMs),
+  model: Schema.string().default(DEFAULTS.model),
+  allowedModels: Schema.array(Schema.string()).default(DEFAULTS.allowedModels),
   maxRetries: Schema.number().step(1).min(LIMITS.maxRetries).default(DEFAULTS.maxRetries),
   retryBaseDelayMs: Schema.number().step(1).min(LIMITS.retryBaseDelayMs).default(DEFAULTS.retryBaseDelayMs),
   retryMaxDelayMs: Schema.number().step(1).min(LIMITS.retryMaxDelayMs).default(DEFAULTS.retryMaxDelayMs),
@@ -135,6 +148,24 @@ function requireBool(value, field) {
   return value;
 }
 
+/** Strict model identifier: no prompt-injection characters, no whitespace. */
+export function normalizeModelName(value) {
+  if (typeof value !== 'string') return null;
+  const clean = value.trim();
+  if (clean === '' || clean.length > 128 || !/^[A-Za-z0-9._:/-]+$/.test(clean)) return null;
+  return clean;
+}
+
+function requireModelName(value, field, { allowEmpty = false } = {}) {
+  const raw = requireString(value, field, { allowEmpty });
+  const clean = normalizeModelName(raw);
+  if (clean === null) {
+    if (allowEmpty && raw.trim() === '') return '';
+    throw invalid(field, 'must be 1-128 characters of [A-Za-z0-9._:/-]');
+  }
+  return clean;
+}
+
 /**
  * Fill defaults and validate a complete configuration. Called by `apply()` so
  * direct callers get the same guarantees as the Cordis schema loader.
@@ -167,6 +198,12 @@ export function resolveConfig(input = {}) {
   c.clientSecretEnv = requireEnvName(c.clientSecretEnv, 'clientSecretEnv');
   c.remoteCwd = requireString(c.remoteCwd, 'remoteCwd');
   c.taskNamePrefix = requireString(c.taskNamePrefix, 'taskNamePrefix');
+  c.model = requireModelName(c.model, 'model', { allowEmpty: true });
+  c.allowedModels = Object.freeze(requireStringArray(c.allowedModels, 'allowedModels')
+    .map((name, index) => requireModelName(name, `allowedModels[${index}]`)));
+  if (c.model !== '' && c.allowedModels.length > 0 && !c.allowedModels.includes(c.model)) {
+    throw invalid('model', 'must be one of allowedModels');
+  }
   c.command = requireString(c.command, 'command', { allowEmpty: true });
   c.commandArgs = Object.freeze(requireStringArray(c.commandArgs, 'commandArgs'));
   c.commandShell = requireBool(c.commandShell, 'commandShell');
