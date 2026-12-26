@@ -35,10 +35,10 @@ test('plugin entry: apply rejects invalid configuration at load time', () => {
 test('bundle patch: wires provider and tool rows with matching names and no secrets', async () => {
   const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8');
   assert.match(patch, /id: subagent-workbuddy/);
-  assert.match(patch, /name: dsh-plugin-workbuddy/);
+  assert.match(patch, /name: dsh-plugin-workbuddy-agent/);
   assert.match(patch, /providerName: workbuddy/);
   assert.match(patch, /id: tool-subagent-workbuddy/);
-  assert.match(patch, /name: '@deepseek-ai\/dsh-tool-subagent'/);
+  assert.match(patch, /name: '@deepseek-ai\\/dsh-tool-subagent'/);
   assert.match(patch, /toolName: workbuddy/);
   assert.match(patch, /maxDepth: provider-managed/);
   assert.match(patch, /accessTokenEnv: WORKBUDDY_ACCESS_TOKEN/);
